@@ -31,7 +31,8 @@ monte-carlo-quant-lab/
 │   ├── option_pricing.py
 │   ├── exotic_options.py
 │   ├── variance_reduction.py
-│   └── portfolio_var.py
+│   ├── portfolio_var.py
+│   └── warp_pricing.py      # the option pricers as NVIDIA Warp kernels
 ├── tests/                   # unit tests, checked against closed-form answers
 ├── examples/                # runnable scripts that generate the plots below
 │   └── plots/
@@ -63,7 +64,7 @@ Run the tests:
 pytest tests/ -v
 ```
 
-All 29 tests pass, and check MC results against closed-form or analytic
+All 29 tests pass (37 with Warp installed), and check MC results against closed-form or analytic
 answers within a stated tolerance (e.g. Monte Carlo option prices within 1%
 of Black-Scholes at N=100,000 paths).
 
@@ -232,6 +233,32 @@ The simulated and analytic numbers agree to within a fraction of a percent.
 
 ---
 
+## 6. GPU-ready kernels with NVIDIA Warp ([`warp_pricing.py`](src/warp_pricing.py))
+
+The European, antithetic and Asian pricers, rewritten as [NVIDIA Warp](https://github.com/NVIDIA/warp)
+kernels. Each Monte Carlo path is one Warp thread: it draws its own normals from a per-thread random
+stream, simulates its path and writes one discounted payoff. The same code runs on the CPU and, with
+`device="cuda"`, on an NVIDIA GPU.
+
+```bash
+pip install warp-lang
+```
+
+```python
+from src.warp_pricing import mc_option_price_warp, asian_option_price_warp
+
+price, se = mc_option_price_warp(100, 100, 1.0, 0.05, 0.2, n_paths=1_000_000, seed=1)
+asian, se = asian_option_price_warp(100, 100, 1.0, 0.05, 0.2, n_steps=50, n_paths=200_000,
+                                    average_type="geometric", seed=1)
+```
+
+They are checked the same way as the NumPy versions: against Black-Scholes and the geometric Asian
+closed form, within 4 standard errors. Across 40 seeds, the errors measured in standard errors average
++0.19, +0.00 and -0.05 (European call, geometric Asian call and put), with a spread close to 1, so the
+float32 kernels show no detectable bias. Tested on the CPU (Apple Silicon); not yet run on a GPU.
+
+---
+
 ## Techniques covered
 
 | Module | Technique | Validated against |
@@ -241,9 +268,11 @@ The simulated and analytic numbers agree to within a fraction of a percent.
 | `exotic_options.py` | Path simulation, path-dependent payoffs | Geometric Asian closed form (Kemna-Vorst) |
 | `variance_reduction.py` | Antithetic variates | Same Black-Scholes target, at equal sample budget |
 | `portfolio_var.py` | Cholesky-correlated simulation, VaR/CVaR | Analytic normal VaR/CVaR |
+| `warp_pricing.py` | One thread per path, per-thread RNG streams (NVIDIA Warp) | Black-Scholes and Kemna-Vorst closed forms |
 
 ## Dependencies
 
 Just the essentials: `numpy` for simulation, `scipy` for the closed-form
 statistical formulas, `matplotlib` for plots, and `pytest` for tests. See
-[requirements.txt](requirements.txt).
+[requirements.txt](requirements.txt). The Warp module also needs `warp-lang`; its tests are skipped
+when Warp is not installed.
